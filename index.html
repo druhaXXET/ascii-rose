@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASCII Code Rose</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #040307;
+      color: #f6eefa;
+      font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding: 20px 16px 28px;
+      text-align: center;
+      opacity: 0;
+      transition: opacity 1.4s ease;
+    }
+
+    .overlay.visible {
+      opacity: 1;
+    }
+
+    .wish {
+      font-size: 16px;
+      letter-spacing: 0.04em;
+      color: rgba(255, 236, 248, 0.92);
+      text-shadow: 0 0 18px rgba(255, 130, 195, 0.55);
+      margin-bottom: 6px;
+    }
+
+    .brand {
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(220, 195, 235, 0.55);
+    }
+
+    .replay-btn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: rgba(255, 240, 250, 0.8);
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .replay-btn:active {
+      transform: scale(0.96);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <button class="replay-btn" id="replayBtn" type="button">Повторить</button>
+
+  <div class="overlay" id="overlay">
+    <div class="wish" id="wishText">Пусть сегодняшний день станет чуть теплее.</div>
+    <div class="brand">@ASCIICodeRoseBot</div>
+  </div>
+
+  <script>
+    // Настройка текста и символов (можно менять под себя)
+    const CHARS = "СИЯЮЩИЕЛИЛИИ•*+";
+    const STEM_CHARS = "|/:;=+";
+    const SPARK_CHARS = "*·+.";
+
+    // Чтение пожелания из ссылки (?wish=Привет), если передано
+    const params = new URLSearchParams(window.location.search);
+    const customWish = params.get("wish");
+    if (customWish) {
+      document.getElementById("wishText").textContent = customWish;
+    }
+
+    // Инициализация Telegram Mini App (безопасно работает и в обычном браузере)
+    try {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (tg) {
+        tg.ready();
+        tg.expand();
+        if (tg.setBackgroundColor) tg.setBackgroundColor("#040307");
+        if (tg.setHeaderColor) tg.setHeaderColor("#040307");
+      }
+    } catch (_) {}
+
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const replayBtn = document.getElementById("replayBtn");
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+
+    function resize() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = width + "px";
+      canvas.style.height = height + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    const mix = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (a, b, x) => {
+      const t = clamp((x - a) / (b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+
+    function rotX(x, y, z, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return { x, y: y * c - z * s, z: y * s + z * c };
+    }
+
+    function rotY(x, y, z, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return { x: x * c + z * s, y, z: -x * s + z * c };
+    }
+
+    function rotZ(x, y, z, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return { x: x * c - y * s, y: x * s + y * c, z };
+    }
+
+    function colorRamp(c0, c1, c2, t) {
+      if (t < 0.5) {
+        const k = t * 2;
+        return [mix(c0[0], c1[0], k), mix(c0[1], c1[1], k), mix(c0[2], c1[2], k)];
+      }
+      const k = (t - 0.5) * 2;
+      return [mix(c1[0], c2[0], k), mix(c1[1], c2[1], k), mix(c1[2], c2[2], k)];
+    }
+
+    function buildBouquet() {
+      const pts = [];
+      let idx = 0;
+
+      const push = (x, y, z, ax, ay, az, rgb, ch, size, isSpark = false) => {
+        pts.push({
+          x, y, z,
+          ax, ay, az,
+          r: Math.round(rgb[0]),
+          g: Math.round(rgb[1]),
+          b: Math.round(rgb[2]),
+          ch,
+          size,
+          seed: Math.random(),
+          isSpark
+        });
+      };
+
+      const addStemAndLeaves = (p0, p1, p2) => {
+        const steps = 42;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const u = 1 - t;
+          const bx = u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0];
+          const by = u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1];
+          const bz = u * u * p0[2] + 2 * u * t * p1[2] + t * t * p2[2];
+
+          for (let k = 0; k < 2; k++) {
+            const ang = (i * 1.9 + k * Math.PI);
+            const rad = 0.022;
+            const px = bx + Math.cos(ang) * rad;
+            const pz = bz + Math.sin(ang) * rad;
+            const rgb = colorRamp([42, 130, 78], [72, 195, 118], [130, 232, 155], t);
+            push(px, by, pz, p0[0], p0[1], p0[2], rgb, STEM_CHARS[idx++ % STEM_CHARS.length], 10);
+          }
+
+          // Два вытянутых листа на стебле
+          if (i === 14 || i === 23) {
+            const side = i === 14 ? 1 : -1;
+            const dirAng = Math.atan2(p2[2] - p0[2], p2[0] - p0[0]) + side * 1.35;
+            const dx = Math.cos(dirAng);
+            const dz = Math.sin(dirAng);
+            const px = -dz;
+            const pz = dx;
+            const leafLen = 0.56;
+
+            for (let li = 1; li <= 11; li++) {
+              const lt = li / 11;
+              const widthFactor = Math.sin(lt * Math.PI) * 0.085;
+              const ly = by + lt * 0.24 - lt * lt * 0.22;
+              const lx = bx + dx * lt * leafLen;
+              const lz = bz + dz * lt * leafLen;
+              const cols = lt > 0.15 && lt < 0.85 ? 3 : 1;
+
+              for (let c = 0; c < cols; c++) {
+                const offset = cols === 1 ? 0 : ((c / (cols - 1)) - 0.5) * 2;
+                const rgb = colorRamp([52, 150, 92], [95, 222, 138], [170, 248, 185], lt);
+                push(
+                  lx + px * offset * widthFactor,
+                  ly,
+                  lz + pz * offset * widthFactor,
+                  bx, by, bz,
+                  rgb,
+                  STEM_CHARS[idx++ % STEM_CHARS.length],
+                  9.5
+                );
+              }
+            }
+          }
+        }
+      };
+
+      const addLily = (center, tiltX, tiltZ, scale, palette) => {
+        const [cx, cy, cz] = center;
+        const petals = 6;
+
+        for (let p = 0; p < petals; p++) {
+          const baseAng = (p / petals) * Math.PI * 2;
+          const layerScale = p % 2 === 0 ? 1.0 : 0.90;
+          const axX = Math.cos(baseAng);
+          const axZ = Math.sin(baseAng);
+          const sideX = -axZ;
+          const sideZ = axX;
+
+          const rows = 14;
+          for (let i = 1; i <= rows; i++) {
+            const t = i / rows;
+            const rad = scale * layerScale * (0.04 + 0.62 * Math.pow(t, 0.85));
+            const ly = scale * layerScale * (0.42 * t - 0.26 * Math.pow(t, 2.2));
+            const halfW = Math.pow(Math.sin(t * Math.PI), 0.72) * 0.22 * scale * layerScale;
+            const cols = Math.max(2, Math.round((halfW * 2) / (0.075 * scale)));
+
+            for (let j = 0; j < cols; j++) {
+              const u = cols === 1 ? 0 : (j / (cols - 1)) * 2 - 1;
+              const wx = sideX * u * halfW;
+              const wz = sideZ * u * halfW;
+              const curl = -Math.abs(u) * 0.035 * scale * t;
+
+              let v = rotX(axX * rad + wx, ly + curl, axZ * rad + wz, tiltX);
+              v = rotZ(v.x, v.y, v.z, tiltZ);
+
+              const edgeBright = Math.abs(u) * 0.18;
+              const rgb = colorRamp(palette[0], palette[1], palette[2], clamp(t + edgeBright, 0, 1));
+              push(
+                cx + v.x, cy + v.y, cz + v.z,
+                cx, cy - 0.12, cz,
+                rgb,
+                CHARS[idx++ % CHARS.length],
+                10.5
+              );
+            }
+          }
+        }
+
+        // Тычинки с золотистыми кончиками
+        for (let s = 0; s < 5; s++) {
+          const sa = (s / 5) * Math.PI * 2 + 0.25;
+          for (let i = 1; i <= 7; i++) {
+            const t = i / 7;
+            const rOut = t * 0.16 * scale;
+            const hOut = t * 0.34 * scale;
+            let v = rotX(Math.cos(sa) * rOut, hOut, Math.sin(sa) * rOut, tiltX);
+            v = rotZ(v.x, v.y, v.z, tiltZ);
+            const isTip = i === 7;
+            const rgb = isTip ? [255, 224, 120] : [255, 240, 210];
+            push(
+              cx + v.x, cy + v.y, cz + v.z,
+              cx, cy, cz,
+              rgb,
+              isTip ? "●" : ".",
+              isTip ? 11 : 9
+            );
+          }
+        }
+      };
+
+      const base = [0, -1.22, 0];
+      const flowers = [
+        {
+          center: [0.0, 0.78, 0.0],
+          ctrl: [-0.08, -0.22, 0.08],
+          tiltX: 0.26, tiltZ: 0.04, scale: 0.96,
+          palette: [[255, 242, 248], [255, 128, 194], [255, 196, 232]]
+        },
+        {
+          center: [-0.66, 0.34, 0.24],
+          ctrl: [-0.42, -0.35, 0.14],
+          tiltX: 0.38, tiltZ: 0.50, scale: 0.80,
+          palette: [[248, 240, 255], [198, 128, 255], [232, 198, 255]]
+        },
+        {
+          center: [0.64, 0.22, -0.20],
+          ctrl: [0.38, -0.45, -0.10],
+          tiltX: 0.32, tiltZ: -0.52, scale: 0.78,
+          palette: [[255, 238, 236], [255, 102, 148], [255, 188, 206]]
+        }
+      ];
+
+      for (const f of flowers) {
+        addStemAndLeaves(base, f.ctrl, f.center);
+        addLily(f.center, f.tiltX, f.tiltZ, f.scale, f.palette);
+      }
+
+      // Мерцающие частицы вокруг букета
+      for (let i = 0; i < 95; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 0.55 + Math.random() * 1.05;
+        const px = Math.cos(ang) * rad;
+        const py = -0.95 + Math.random() * 2.25;
+        const pz = Math.sin(ang) * rad;
+        const paletteMix = Math.random() > 0.5 ? [255, 190, 232] : [205, 175, 255];
+        push(px, py, pz, px * 0.4, py * 0.4, pz * 0.4, paletteMix, SPARK_CHARS[i % SPARK_CHARS.length], 9, true);
+      }
+
+      return pts;
+    }
+
+    const points = buildBouquet();
+    let startTime = performance.now();
+
+    // Вращение пальцем / мышкой
+    let isDragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    let dragYaw = 0;
+    let dragPitch = 0;
+
+    canvas.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      dragYaw += dx * 0.008;
+      dragPitch = clamp(dragPitch + dy * 0.006, -0.5, 0.5);
+    });
+
+    const stopDrag = () => { isDragging = false; };
+    window.addEventListener("pointerup", stopDrag);
+    window.addEventListener("pointercancel", stopDrag);
+
+    function resetAnimation() {
+      startTime = performance.now();
+      overlay.classList.remove("visible");
+    }
+
+    replayBtn.addEventListener("click", resetAnimation);
+
+    function render(now) {
+      const tSec = (now - startTime) / 1000;
+
+      if (tSec > 2.2 && !overlay.classList.contains("visible")) {
+        overlay.classList.add("visible");
+      }
+
+      ctx.clearRect(0, 0, width, height);
+
+      // Мягкое фоновое свечение за букетом
+      const cx = width / 2;
+      const cy = height * 0.49;
+      const glowRadius = Math.min(width, height) * 0.58;
+      const glow = ctx.createRadialGradient(cx, cy - glowRadius * 0.14, 10, cx, cy, glowRadius);
+      glow.addColorStop(0, "rgba(195, 78, 165, 0.18)");
+      glow.addColorStop(0.45, "rgba(95, 42, 130, 0.09)");
+      glow.addColorStop(1, "rgba(4, 3, 7, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, width, height);
+
+      const yaw = tSec * 0.36 + dragYaw;
+      const pitch = -0.16 + dragPitch;
+      const camDist = 4.6;
+      const viewScale = Math.min(width * 0.42, height * 0.31);
+
+      const projected = [];
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const reveal = smoothstep(p.seed * 0.95, p.seed * 0.95 + 2.1, tSec);
+        if (reveal <= 0.01) continue;
+
+        let px = mix(p.ax, p.x, reveal);
+        let py = mix(p.ay, p.y, reveal);
+        let pz = mix(p.az, p.z, reveal);
+
+        if (p.isSpark) {
+          py += Math.sin(tSec * 0.9 + p.seed * 12) * 0.05;
+        }
+
+        let r = rotY(px, py, pz, yaw);
+        r = rotX(r.x, r.y, r.z, pitch);
+
+        const depth = camDist - r.z;
+        if (depth <= 0.4) continue;
+
+        const f = camDist / depth;
+        const sx = cx + r.x * f * viewScale;
+        const sy = cy - r.y * f * viewScale;
+
+        let alpha = clamp((r.z + 1.6) / 3.0, 0.18, 1.0) * reveal;
+        if (p.isSpark) {
+          alpha *= 0.35 + 0.65 * Math.abs(Math.sin(tSec * 1.8 + p.seed * 20));
+        }
+
+        projected.push({
+          sx, sy, z: r.z, f,
+          r: p.r, g: p.g, b: p.b,
+          ch: p.ch,
+          size: p.size * f,
+          alpha
+        });
+      }
+
+      // Сортировка по глубине: дальние рисуются первыми
+      projected.sort((a, b) => a.z - b.z);
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < projected.length; i++) {
+        const q = projected[i];
+        ctx.font = `600 ${Math.max(7, q.size).toFixed(1)}px "SF Mono", Consolas, monospace`;
+        ctx.fillStyle = `rgba(${q.r}, ${q.g}, ${q.b}, ${q.alpha.toFixed(3)})`;
+        ctx.fillText(q.ch, q.sx, q.sy);
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
